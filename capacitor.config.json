@@ -1,0 +1,9 @@
+{
+  "appId": "com.akaml7143.sboorti",
+  "appName": "سبّورتي الجميلة",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "android": {
+    "backgroundColor": "#172b33"
+  }
+}

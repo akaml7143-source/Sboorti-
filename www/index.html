@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#172b33">
+  <meta name="description" content="سبّورتي الجميلة - سبورة ذكية للكتابة والرسم والتعليم">
+  <title>سبّورتي الجميلة</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">س</div>
+        <div class="brand-copy">
+          <strong>سبّورتي الجميلة</strong>
+          <span>مساحتك للإبداع والتعلّم</span>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button class="icon-action" id="undoBtn" title="تراجع" aria-label="تراجع">↶</button>
+        <button class="icon-action" id="redoBtn" title="إعادة" aria-label="إعادة">↷</button>
+        <button class="icon-action" id="saveBtn" title="حفظ" aria-label="حفظ">▣</button>
+        <button class="icon-action" id="fullscreenBtn" title="ملء الشاشة" aria-label="ملء الشاشة">⛶</button>
+      </div>
+    </header>
+
+    <nav class="toolbar" aria-label="أدوات السبورة">
+      <button class="tool-button active" data-tool="pen" title="القلم"><span class="tool-icon">✎</span><span>القلم</span></button>
+      <button class="tool-button" data-tool="highlighter" title="قلم التحديد"><span class="tool-icon">▰</span><span>التحديد</span></button>
+      <button class="tool-button" data-tool="eraser" title="الممحاة"><span class="tool-icon">◩</span><span>الممحاة</span></button>
+      <button class="tool-button" data-tool="select" title="التحديد والتحريك"><span class="tool-icon">⌖</span><span>تحريك</span></button>
+      <button class="tool-button" data-tool="text" title="إضافة نص"><span class="tool-icon">T</span><span>نص</span></button>
+      <button class="tool-button" data-tool="shape" title="الأشكال الذكية"><span class="tool-icon">◇</span><span>أشكال</span></button>
+      <button class="tool-button" data-tool="image" title="إدراج صورة"><span class="tool-icon">▧</span><span>صورة</span></button>
+      <button class="tool-button" data-tool="sticky" title="ملاحظة لاصقة"><span class="tool-icon">▤</span><span>ملاحظة</span></button>
+      <button class="tool-button laser-tool" data-tool="laser" title="مؤشر الليزر"><span class="tool-icon">✧</span><span>ليزر</span></button>
+    </nav>
+
+    <section class="settingsbar" aria-label="إعدادات الأدوات">
+      <label class="setting-control">نوع القلم
+        <select id="penType">
+          <option value="pencil">رصاص</option>
+          <option value="ink" selected>حبر</option>
+          <option value="smooth">ناعم</option>
+          <option value="glow">مضيء</option>
+        </select>
+      </label>
+      <label class="setting-control">الشكل
+        <select id="shapeType">
+          <option value="rect">مربع</option>
+          <option value="ellipse">دائرة</option>
+          <option value="triangle">مثلث</option>
+          <option value="arrow">سهم</option>
+          <option value="line">خط</option>
+        </select>
+      </label>
+      <label class="setting-control color-control">اللون
+        <input id="inkColor" type="color" value="#183b56" aria-label="لون القلم">
+      </label>
+      <label class="setting-control">السماكة
+        <input id="inkWidth" type="range" min="1" max="28" value="4">
+        <output id="widthValue">٤</output>
+      </label>
+      <label class="setting-control">الشفافية
+        <input id="inkOpacity" type="range" min="10" max="100" value="100">
+        <output id="opacityValue">١٠٠٪</output>
+      </label>
+      <label class="setting-control background-control">الخلفية
+        <select id="backgroundType">
+          <option value="white">أبيض</option>
+          <option value="black">أسود</option>
+          <option value="lined">مسطر</option>
+          <option value="grid">مربعات</option>
+          <option value="dots">نقاط</option>
+          <option value="lesson">تعليمية</option>
+        </select>
+      </label>
+    </section>
+
+    <main class="board-area">
+      <div class="board-frame">
+        <canvas id="board" aria-label="مساحة الكتابة والرسم"></canvas>
+        <div class="board-hint" id="boardHint">ابدأ الكتابة أو الرسم هنا</div>
+        <div class="laser-dot" id="laserDot"></div>
+      </div>
+    </main>
+
+    <footer class="pagebar">
+      <div class="page-navigation">
+        <button class="page-button" id="prevPage" aria-label="الصفحة السابقة">›</button>
+        <span id="pageLabel">الصفحة ١ من ١</span>
+        <button class="page-button" id="nextPage" aria-label="الصفحة التالية">‹</button>
+      </div>
+      <div class="page-actions">
+        <button class="page-button add-page" id="addPage">＋ <span>صفحة</span></button>
+        <button class="page-button" id="duplicatePage" title="نسخ الصفحة">▣</button>
+        <button class="page-button" id="movePageUp" title="تحريك الصفحة للأمام">↑</button>
+        <button class="page-button" id="movePageDown" title="تحريك الصفحة للخلف">↓</button>
+        <button class="page-button danger" id="deletePage" title="حذف الصفحة">⌫</button>
+      </div>
+    </footer>
+  </div>
+
+  <input id="imageInput" type="file" accept="image/*" hidden>
+  <dialog id="textDialog" class="modal">
+    <form method="dialog" id="textForm">
+      <div class="modal-heading">
+        <strong id="dialogTitle">إضافة نص إلى السبورة</strong>
+        <button class="close-modal" value="cancel" aria-label="إغلاق">×</button>
+      </div>
+      <textarea id="textInput" rows="4" placeholder="اكتب النص هنا..." required></textarea>
+      <div class="modal-options">
+        <label>حجم النص <input id="textSize" type="range" min="14" max="84" value="32"></label>
+        <label>لون النص <input id="textColor" type="color" value="#183b56"></label>
+      </div>
+      <div class="modal-actions">
+        <button class="secondary-button" value="cancel">إلغاء</button>
+        <button class="primary-button" id="insertTextBtn" value="default">إضافة النص</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>
