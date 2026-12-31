@@ -103,3 +103,6 @@ button{cursor:pointer;touch-action:manipulation}
   .tool-button{min-width:56px}
   .page-button{min-width:28px;padding:0 5px}
 }
+
+#autoShape{width:16px;height:16px;accent-color:#277c72}
+.smart-shape-control{gap:6px}

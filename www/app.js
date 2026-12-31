@@ -277,6 +277,74 @@
     return null;
   }
 
+  function perpendicularDistance(point, a, b) {
+    return distanceToSegment(point, a, b);
+  }
+
+  function simplifyPath(points, tolerance) {
+    if (points.length <= 3) return points.slice();
+    let maxDistance = 0, index = 0;
+    const first = points[0], last = points[points.length - 1];
+    for (let i = 1; i < points.length - 1; i++) {
+      const distance = perpendicularDistance(points[i], first, last);
+      if (distance > maxDistance) { maxDistance = distance; index = i; }
+    }
+    if (maxDistance <= tolerance) return [first, last];
+    const left = simplifyPath(points.slice(0, index + 1), tolerance);
+    const right = simplifyPath(points.slice(index), tolerance);
+    return left.slice(0, -1).concat(right);
+  }
+
+  function recognizeShape(stroke) {
+    const points = stroke.points || [];
+    if (points.length < 7 || !$('autoShape').checked) return null;
+    const first = points[0], last = points[points.length - 1];
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, pathLength = 0;
+    points.forEach((point, index) => {
+      minX = Math.min(minX, point.x); minY = Math.min(minY, point.y);
+      maxX = Math.max(maxX, point.x); maxY = Math.max(maxY, point.y);
+      if (index) pathLength += Math.hypot(point.x - points[index - 1].x, point.y - points[index - 1].y);
+    });
+    const width = maxX - minX, height = maxY - minY;
+    if (Math.max(width, height) < 28) return null;
+    const direct = Math.hypot(last.x - first.x, last.y - first.y);
+    const common = {
+      id: 'smart-' + Date.now() + '-' + Math.random(),
+      type: 'shape', x: minX, y: minY, w: Math.max(24, width), h: Math.max(24, height),
+      color: stroke.color, lineWidth: Math.max(2, stroke.width), fill: 'transparent'
+    };
+    if (direct > 32 && pathLength / direct < 1.13) {
+      common.shape = 'line';
+      common.x = Math.min(first.x, last.x);
+      common.y = Math.min(first.y, last.y);
+      common.w = Math.max(24, Math.abs(last.x - first.x));
+      common.h = Math.max(24, Math.abs(last.y - first.y));
+      return common;
+    }
+    const closed = Math.hypot(first.x - last.x, first.y - last.y) < Math.max(18, Math.min(width, height) * .24);
+    if (!closed || width < 24 || height < 24) return null;
+    const centerX = (minX + maxX) / 2, centerY = (minY + maxY) / 2;
+    const normalizedRadii = points.map((point) => Math.hypot(
+      (point.x - centerX) / Math.max(1, width / 2),
+      (point.y - centerY) / Math.max(1, height / 2)
+    ));
+    const average = normalizedRadii.reduce((sum, value) => sum + value, 0) / normalizedRadii.length;
+    const variance = normalizedRadii.reduce((sum, value) => sum + Math.pow(value - average, 2), 0) / normalizedRadii.length;
+    if (Math.sqrt(variance) / Math.max(.001, average) < .19) {
+      common.shape = 'ellipse';
+    } else {
+      const simplified = simplifyPath(points, Math.max(5, Math.min(width, height) * .055));
+      const corners = simplified.length > 2 && Math.hypot(
+        simplified[0].x - simplified[simplified.length - 1].x,
+        simplified[0].y - simplified[simplified.length - 1].y
+      ) < Math.max(18, Math.min(width, height) * .24) ? simplified.length - 1 : simplified.length;
+      if (corners <= 3) common.shape = 'triangle';
+      else if (corners <= 5) common.shape = 'rect';
+      else common.shape = 'ellipse';
+    }
+    return common;
+  }
+
   function canvasPointerDown(event) {
     event.preventDefault();
     const point = pointFromEvent(event);
@@ -343,7 +411,13 @@
 
   function canvasPointerUp() {
     if (currentStroke) {
-      page().strokes.push(currentStroke);
+      const regularShape = recognizeShape(currentStroke);
+      if (regularShape) {
+        page().objects.push(regularShape);
+        selectedId = regularShape.id;
+      } else {
+        page().strokes.push(currentStroke);
+      }
       currentStroke = null;
       persist();
     }
@@ -430,7 +504,9 @@
         const scale = Math.min(1, maxW / image.width, 260 / image.height);
         const w = Math.max(60, image.width * scale), h = Math.max(45, image.height * scale);
         const obj = { id: 'obj-' + Date.now(), type: 'image', src: reader.result, x: (getSize().width - w) / 2, y: (getSize().height - h) / 2, w, h };
-        page().objects.push(obj); selectedId = obj.id; persist(); draw();
+        page().objects.push(obj); selectedId = obj.id; activeTool = 'select';
+        document.querySelectorAll('.tool-button').forEach((button) => button.classList.toggle('active', button.dataset.tool === 'select'));
+        persist(); draw();
       };
       image.src = reader.result;
     };
