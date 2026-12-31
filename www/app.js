@@ -8,7 +8,7 @@
   const STORAGE_KEY = 'sboorti_beautiful_stage1_v1';
 
   const clone = (value) => JSON.parse(JSON.stringify(value));
-  const makePage = () => ({ id: Date.now() + Math.random(), background: 'white', strokes: [], objects: [] });
+  const makePage = () => ({ id: Date.now() + Math.random(), background: 'white', strokes: [], objects: [], pdfImage: null, template: null });
   let pages = [];
   let pageIndex = 0;
   let activeTool = 'pen';
@@ -22,6 +22,15 @@
   let toastTimer = null;
   let laserTimer = null;
   const imageCache = new Map();
+  let view = { scale: 1, x: 0, y: 0 };
+  const activePointers = new Map();
+  let gesture = null;
+  let clipboardObject = null;
+  let mediaRecorder = null;
+  let recordingStream = null;
+  let recordingChunks = [];
+  let recordingStartedAt = 0;
+  let dbPromise = null;
 
   try {
     const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
@@ -31,6 +40,112 @@
     }
   } catch (_) {}
   if (!pages.length) pages = [makePage()];
+
+
+  function openAppDatabase() {
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise((resolve, reject) => {
+      const request = indexedDB.open('SboortiBeautifulDB', 2);
+      request.onupgradeneeded = () => {
+        const database = request.result;
+        if (!database.objectStoreNames.contains('documents')) database.createObjectStore('documents');
+        if (!database.objectStoreNames.contains('recordings')) database.createObjectStore('recordings');
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('IndexedDB unavailable'));
+    });
+    return dbPromise;
+  }
+
+  async function restoreIndexedDocument() {
+    try {
+      const database = await openAppDatabase();
+      const stored = await new Promise((resolve, reject) => {
+        const request = database.transaction('documents', 'readonly').objectStore('documents').get('main');
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error);
+      });
+      if (stored && Array.isArray(stored.pages) && stored.pages.length) {
+        pages = stored.pages;
+        pageIndex = Math.min(Math.max(0, stored.pageIndex || 0), pages.length - 1);
+      }
+    } catch (error) {
+      console.warn('IndexedDB restore failed; local backup will be used.', error);
+    }
+  }
+
+  async function writeIndexedDocument(state) {
+    const database = await openAppDatabase();
+    await new Promise((resolve, reject) => {
+      const request = database.transaction('documents', 'readwrite').objectStore('documents').put(state, 'main');
+      request.onsuccess = () => resolve();
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  async function saveRecordingBlob(blob) {
+    const database = await openAppDatabase();
+    const item = {
+      id: 'recording-' + Date.now(),
+      createdAt: new Date().toISOString(),
+      mimeType: blob.type || 'video/webm',
+      blob
+    };
+    await new Promise((resolve, reject) => {
+      const request = database.transaction('recordings', 'readwrite').objectStore('recordings').put(item, item.id);
+      request.onsuccess = () => resolve();
+      request.onerror = () => reject(request.error);
+    });
+    return item;
+  }
+
+  function getCachedImage(key, src) {
+    let image = imageCache.get(key);
+    if (!image) {
+      image = new Image();
+      imageCache.set(key, image);
+      image.onload = () => draw();
+      image.onerror = () => notify('تعذّر تحميل صورة الصفحة');
+      image.src = src;
+    }
+    return image;
+  }
+
+  async function waitForPageAssets(pageData) {
+    const jobs = [];
+    if (pageData.pdfImage) {
+      const image = getCachedImage('pdf-' + pageData.id, pageData.pdfImage);
+      if (!image.complete) jobs.push(new Promise((resolve) => {
+        image.addEventListener('load', resolve, { once: true });
+        image.addEventListener('error', resolve, { once: true });
+      }));
+    }
+    (pageData.objects || []).filter((obj) => obj.type === 'image').forEach((obj) => {
+      const image = getCachedImage(obj.id, obj.src);
+      if (!image.complete) jobs.push(new Promise((resolve) => {
+        image.addEventListener('load', resolve, { once: true });
+        image.addEventListener('error', resolve, { once: true });
+      }));
+    });
+    await Promise.all(jobs);
+  }
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
+  function updateViewport() {
+    canvas.style.cursor = activeTool === 'select' ? 'move' : activeTool === 'text' ? 'text' : activeTool === 'laser' ? 'none' : activeTool === 'pan' ? 'grab' : 'crosshair';
+    draw();
+  }
 
   const page = () => pages[pageIndex];
   const settings = () => ({
@@ -51,12 +166,19 @@
   }
 
   function persist() {
+    const state = { pages, pageIndex, savedAt: Date.now() };
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ pages, pageIndex }));
-      hint.classList.toggle('hidden', page().strokes.length + page().objects.length > 0);
-    } catch (error) {
-      notify('تعذّر الحفظ: مساحة التخزين ممتلئة');
+      const compact = JSON.stringify({ pages, pageIndex });
+      if (compact.length < 2500000) localStorage.setItem(STORAGE_KEY, compact);
+      else localStorage.setItem(STORAGE_KEY, JSON.stringify({ pageIndex, indexedDbBackup: true }));
+    } catch (_) {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ pageIndex, indexedDbBackup: true })); } catch (_) {}
     }
+    writeIndexedDocument(state).catch((error) => {
+      console.warn('Automatic IndexedDB save failed.', error);
+      notify('تعذّر إكمال الحفظ التلقائي؛ تحقق من مساحة الجهاز');
+    });
+    hint.classList.toggle('hidden', page().strokes.length + page().objects.length > 0 || !!page().pdfImage);
   }
 
   function snapshot() {
@@ -81,40 +203,65 @@
 
   function drawBackground() {
     const size = getSize();
+    const visibleLeft = -view.x / view.scale;
+    const visibleTop = -view.y / view.scale;
+    const visibleWidth = size.width / view.scale;
+    const visibleHeight = size.height / view.scale;
     const type = page().background;
-    let color = '#ffffff';
-    if (type === 'black') color = '#16191b';
-    if (type === 'lesson') color = '#fffdf5';
+    const color = type === 'black' ? '#16191b' : type === 'lesson' ? '#fffdf5' : '#ffffff';
     ctx.fillStyle = color;
-    ctx.fillRect(0, 0, size.width, size.height);
-    if (type === 'lined' || type === 'grid' || type === 'dots' || type === 'lesson') {
+    ctx.fillRect(visibleLeft, visibleTop, visibleWidth, visibleHeight);
+
+    if (page().pdfImage) {
+      const image = getCachedImage('pdf-' + page().id, page().pdfImage);
+      if (image.complete && image.naturalWidth) {
+        const fit = Math.min(size.width / image.naturalWidth, size.height / image.naturalHeight);
+        const w = image.naturalWidth * fit;
+        const h = image.naturalHeight * fit;
+        ctx.drawImage(image, (size.width - w) / 2, (size.height - h) / 2, w, h);
+      }
+      return;
+    }
+
+    if (['lined','grid','dots','lesson','math','science','arabic'].includes(type)) {
       ctx.save();
-      ctx.strokeStyle = type === 'lesson' ? '#e9e1cc' : '#dce5e5';
+      ctx.lineWidth = 1 / view.scale;
+      ctx.strokeStyle = type === 'lesson' ? '#e9e1cc' : type === 'arabic' ? '#d8e5e2' : '#dce5e5';
       ctx.fillStyle = type === 'lesson' ? '#e5d9bd' : '#d9e2e3';
-      ctx.lineWidth = 1;
-      if (type === 'lined') {
-        for (let y = 38; y < size.height; y += 32) {
-          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(size.width, y); ctx.stroke();
+      if (type === 'lined' || type === 'arabic') {
+        const step = type === 'arabic' ? 42 : 32;
+        const firstLine = Math.floor(visibleTop / step) * step;
+        for (let y = firstLine; y < visibleTop + visibleHeight + step; y += step) {
+          ctx.beginPath(); ctx.moveTo(visibleLeft, y); ctx.lineTo(visibleLeft + visibleWidth, y); ctx.stroke();
+          if (type === 'arabic') {
+            ctx.strokeStyle = '#e6cfc9';
+            ctx.beginPath(); ctx.moveTo(visibleLeft, y + 9); ctx.lineTo(visibleLeft + visibleWidth, y + 9); ctx.stroke();
+            ctx.strokeStyle = '#d8e5e2';
+          }
         }
-      } else if (type === 'dots') {
-        for (let y = 18; y < size.height; y += 24) {
-          for (let x = 18; x < size.width; x += 24) {
-            ctx.beginPath(); ctx.arc(x, y, 1.15, 0, Math.PI * 2); ctx.fill();
+      } else if (type === 'dots' || type === 'science') {
+        const step = 24;
+        const firstY = Math.floor(visibleTop / step) * step;
+        const firstX = Math.floor(visibleLeft / step) * step;
+        for (let y = firstY; y < visibleTop + visibleHeight + step; y += step) {
+          for (let x = firstX; x < visibleLeft + visibleWidth + step; x += step) {
+            ctx.beginPath(); ctx.arc(x, y, 1.1 / view.scale, 0, Math.PI * 2); ctx.fill();
           }
         }
       } else {
         const step = type === 'lesson' ? 28 : 30;
-        for (let x = 0; x < size.width; x += step) {
-          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, size.height); ctx.stroke();
+        const firstX = Math.floor(visibleLeft / step) * step;
+        const firstY = Math.floor(visibleTop / step) * step;
+        for (let x = firstX; x < visibleLeft + visibleWidth + step; x += step) {
+          ctx.beginPath(); ctx.moveTo(x, visibleTop); ctx.lineTo(x, visibleTop + visibleHeight); ctx.stroke();
         }
-        for (let y = 0; y < size.height; y += step) {
-          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(size.width, y); ctx.stroke();
+        for (let y = firstY; y < visibleTop + visibleHeight + step; y += step) {
+          ctx.beginPath(); ctx.moveTo(visibleLeft, y); ctx.lineTo(visibleLeft + visibleWidth, y); ctx.stroke();
         }
       }
       ctx.restore();
     }
   }
-
   function drawStroke(stroke) {
     if (!stroke.points || stroke.points.length < 1) return;
     ctx.save();
@@ -191,13 +338,7 @@
         ctx.strokeRect(x, y, w, h);
       }
     } else if (obj.type === 'image') {
-      let image = imageCache.get(obj.id);
-      if (!image) {
-        image = new Image();
-        imageCache.set(obj.id, image);
-        image.onload = () => draw();
-        image.src = obj.src;
-      }
+      const image = getCachedImage(obj.id, obj.src);
       try { if (image.complete && image.naturalWidth) ctx.drawImage(image, obj.x, obj.y, obj.w, obj.h); } catch (_) {}
     }
     ctx.restore();
@@ -227,18 +368,20 @@
     const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, rect.width, rect.height);
+    ctx.translate(view.x, view.y);
+    ctx.scale(view.scale, view.scale);
     drawBackground();
     page().strokes.forEach(drawStroke);
     page().objects.forEach(drawObject);
     if (currentStroke) drawStroke(currentStroke);
     if (previewShape) drawObject(previewShape);
     drawSelection();
-    hint.classList.toggle('hidden', page().strokes.length + page().objects.length > 0);
+    hint.classList.toggle('hidden', page().strokes.length + page().objects.length > 0 || !!page().pdfImage);
   }
 
   function pointFromEvent(event) {
     const rect = canvas.getBoundingClientRect();
-    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    return { x: (event.clientX - rect.left - view.x) / view.scale, y: (event.clientY - rect.top - view.y) / view.scale };
   }
 
   function distanceToSegment(p, a, b) {
@@ -347,8 +490,34 @@
 
   function canvasPointerDown(event) {
     event.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    activePointers.set(event.pointerId, { x: event.clientX - rect.left, y: event.clientY - rect.top });
+    try { canvas.setPointerCapture(event.pointerId); } catch (_) {}
+
+    if (activePointers.size >= 2) {
+      const pair = Array.from(activePointers.values()).slice(0, 2);
+      const center = { x: (pair[0].x + pair[1].x) / 2, y: (pair[0].y + pair[1].y) / 2 };
+      const distance = Math.max(1, Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y));
+      gesture = {
+        type: 'pinch',
+        startDistance: distance,
+        startScale: view.scale,
+        worldX: (center.x - view.x) / view.scale,
+        worldY: (center.y - view.y) / view.scale
+      };
+      currentStroke = null;
+      previewShape = null;
+      pointerStart = null;
+      dragState = null;
+      return;
+    }
+
     const point = pointFromEvent(event);
-    canvas.setPointerCapture(event.pointerId);
+    if (activeTool === 'pan') {
+      gesture = { type: 'pan', startX: event.clientX, startY: event.clientY, viewX: view.x, viewY: view.y };
+      canvas.style.cursor = 'grabbing';
+      return;
+    }
     if (activeTool === 'pen' || activeTool === 'highlighter') {
       snapshot();
       const s = settings();
@@ -382,6 +551,27 @@
   }
 
   function canvasPointerMove(event) {
+    const rect = canvas.getBoundingClientRect();
+    if (activePointers.has(event.pointerId)) activePointers.set(event.pointerId, { x: event.clientX - rect.left, y: event.clientY - rect.top });
+
+    if (gesture && gesture.type === 'pinch' && activePointers.size >= 2) {
+      const pair = Array.from(activePointers.values()).slice(0, 2);
+      const center = { x: (pair[0].x + pair[1].x) / 2, y: (pair[0].y + pair[1].y) / 2 };
+      const distance = Math.max(1, Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y));
+      view.scale = Math.max(.45, Math.min(3.5, gesture.startScale * distance / gesture.startDistance));
+      view.x = center.x - gesture.worldX * view.scale;
+      view.y = center.y - gesture.worldY * view.scale;
+      draw();
+      return;
+    }
+    if (gesture && gesture.type === 'pan') {
+      view.x = gesture.viewX + event.clientX - gesture.startX;
+      view.y = gesture.viewY + event.clientY - gesture.startY;
+      draw();
+      return;
+    }
+    if (activePointers.size > 1) return;
+
     const point = pointFromEvent(event);
     if (currentStroke) {
       currentStroke.points.push(point);
@@ -409,7 +599,24 @@
     }
   }
 
-  function canvasPointerUp() {
+  function canvasPointerUp(event) {
+    if (event && activePointers.has(event.pointerId)) activePointers.delete(event.pointerId);
+    if (gesture) {
+      if (gesture.type === 'pinch' && activePointers.size < 2) {
+        gesture = null;
+        persist();
+        draw();
+        return;
+      }
+      if (gesture.type === 'pan') {
+        gesture = null;
+        canvas.style.cursor = 'grab';
+        persist();
+        return;
+      }
+    }
+    if (activePointers.size > 0) return;
+    if (activeTool === 'eraser') persist();
     if (currentStroke) {
       const regularShape = recognizeShape(currentStroke);
       if (regularShape) {
@@ -436,6 +643,7 @@
       dragState = null;
       persist();
     }
+    if (activeTool === 'eraser') persist();
     draw();
   }
 
@@ -450,7 +658,7 @@
   function selectTool(tool) {
     activeTool = tool;
     document.querySelectorAll('.tool-button').forEach((button) => button.classList.toggle('active', button.dataset.tool === tool));
-    canvas.style.cursor = tool === 'select' ? 'move' : tool === 'text' ? 'text' : tool === 'laser' ? 'none' : 'crosshair';
+    canvas.style.cursor = tool === 'select' ? 'move' : tool === 'pan' ? 'grab' : tool === 'text' ? 'text' : tool === 'laser' ? 'none' : 'crosshair';
     if (tool === 'text') openTextDialog(false);
     if (tool === 'image') $('imageInput').click();
     if (tool === 'sticky') addSticky();
@@ -539,6 +747,277 @@
     selectedId = null; persist(); draw();
   }
 
+
+  function copySelectedObject() {
+    const object = page().objects.find((item) => item.id === selectedId);
+    if (!object) { notify('حدد عنصراً أولاً لنسخه'); return; }
+    clipboardObject = clone(object);
+    notify('تم نسخ العنصر');
+  }
+
+  function pasteCopiedObject() {
+    if (!clipboardObject) { notify('لا يوجد عنصر منسوخ'); return; }
+    snapshot();
+    const pasted = clone(clipboardObject);
+    pasted.id = 'copy-' + Date.now() + '-' + Math.random();
+    pasted.x = (pasted.x || 20) + 24;
+    pasted.y = (pasted.y || 20) + 24;
+    page().objects.push(pasted);
+    selectedId = pasted.id;
+    persist(); draw();
+    notify('تم لصق العنصر');
+  }
+
+  function setZoom(nextScale) {
+    const rect = canvas.getBoundingClientRect();
+    const centerX = rect.width / 2, centerY = rect.height / 2;
+    const worldX = (centerX - view.x) / view.scale;
+    const worldY = (centerY - view.y) / view.scale;
+    view.scale = Math.max(.45, Math.min(3.5, nextScale));
+    view.x = centerX - worldX * view.scale;
+    view.y = centerY - worldY * view.scale;
+    draw();
+  }
+
+  function resetView() {
+    view = { scale: 1, x: 0, y: 0 };
+    draw();
+  }
+
+  async function importPdfFile(file) {
+    if (!file || (!file.type.includes('pdf') && !file.name.toLowerCase().endsWith('.pdf'))) return;
+    if (!window.PDFTools || !window.PDFTools.pdfjsLib) {
+      notify('مكتبة PDF غير جاهزة؛ أغلق التطبيق وافتحه مجدداً');
+      return;
+    }
+    try {
+      notify('جارٍ قراءة ملف PDF...');
+      const pdfjs = window.PDFTools.pdfjsLib;
+      pdfjs.GlobalWorkerOptions.workerSrc = './pdf.worker.min.mjs';
+      const data = new Uint8Array(await file.arrayBuffer());
+      const pdf = await pdfjs.getDocument({ data, useWorkerFetch: false, isEvalSupported: false }).promise;
+      const imported = [];
+      for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+        const pdfPage = await pdf.getPage(pageNumber);
+        const baseViewport = pdfPage.getViewport({ scale: 1 });
+        const scale = Math.min(1.7, 1900 / Math.max(baseViewport.width, baseViewport.height));
+        const viewport = pdfPage.getViewport({ scale });
+        const pageCanvas = document.createElement('canvas');
+        pageCanvas.width = Math.max(1, Math.ceil(viewport.width));
+        pageCanvas.height = Math.max(1, Math.ceil(viewport.height));
+        const pageContext = pageCanvas.getContext('2d', { alpha: false });
+        pageContext.fillStyle = '#ffffff';
+        pageContext.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+        await pdfPage.render({ canvasContext: pageContext, viewport }).promise;
+        imported.push({
+          id: 'pdf-' + Date.now() + '-' + pageNumber + '-' + Math.random(),
+          background: 'white',
+          strokes: [],
+          objects: [],
+          pdfImage: pageCanvas.toDataURL('image/png'),
+          pdfName: file.name,
+          pdfPage: pageNumber,
+          template: 'pdf'
+        });
+        pageCanvas.width = 1;
+        pageCanvas.height = 1;
+      }
+      pages.splice(pageIndex + 1, 0, ...imported);
+      switchPage(pageIndex + 1);
+      persist();
+      notify('تم استيراد ' + arabicNumber(imported.length) + ' صفحة PDF');
+    } catch (error) {
+      console.error(error);
+      notify('تعذّر استيراد PDF. تحقق من سلامة الملف');
+    }
+  }
+
+  async function capturePageImage(index) {
+    const oldIndex = pageIndex;
+    const oldView = { ...view };
+    const oldSelection = selectedId;
+    pageIndex = index;
+    selectedId = null;
+    view = { scale: 1, x: 0, y: 0 };
+    await waitForPageAssets(page());
+    draw();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const dataUrl = canvas.toDataURL('image/png');
+    pageIndex = oldIndex;
+    selectedId = oldSelection;
+    view = oldView;
+    draw();
+    return dataUrl;
+  }
+
+  async function exportCurrentImage() {
+    try {
+      const dataUrl = await capturePageImage(pageIndex);
+      const response = await fetch(dataUrl);
+      const blob = await response.blob();
+      downloadBlob(blob, 'سبورتي-الصفحة-' + arabicNumber(pageIndex + 1) + '.png');
+      notify('تم تصدير الصفحة كصورة');
+    } catch (error) {
+      console.error(error);
+      notify('تعذّر تصدير الصورة');
+    }
+  }
+
+  async function exportDocumentPdf() {
+    if (!window.PDFTools || !window.PDFTools.jsPDF) {
+      notify('أداة تصدير PDF غير جاهزة');
+      return;
+    }
+    try {
+      notify('جارٍ تجهيز ملف PDF...');
+      const PDF = window.PDFTools.jsPDF;
+      const firstImage = await capturePageImage(0);
+      const firstCanvas = await createImageBitmap(await (await fetch(firstImage)).blob());
+      const pageWidth = firstCanvas.width, pageHeight = firstCanvas.height;
+      firstCanvas.close();
+      const pdf = new PDF({ unit: 'pt', format: [pageWidth, pageHeight], orientation: pageWidth > pageHeight ? 'landscape' : 'portrait', compress: true });
+      for (let i = 0; i < pages.length; i++) {
+        const dataUrl = i === 0 ? firstImage : await capturePageImage(i);
+        if (i > 0) {
+          const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+          pdf.addPage([bitmap.width, bitmap.height], bitmap.width > bitmap.height ? 'landscape' : 'portrait');
+          bitmap.close();
+        }
+        pdf.addImage(dataUrl, 'PNG', 0, 0, pageWidth, pageHeight, undefined, 'FAST');
+      }
+      pdf.save('سبورتي-السبورة.pdf');
+      notify('تم تصدير السبورة إلى PDF');
+    } catch (error) {
+      console.error(error);
+      notify('تعذّر تصدير ملف PDF');
+    }
+  }
+
+  function applyTemplate() {
+    const selected = $('templateSelect').value;
+    if (!selected) { notify('اختر قالباً أولاً'); return; }
+    snapshot();
+    page().template = selected;
+    page().background = selected === 'math' ? 'math' : selected === 'science' ? 'science' : 'arabic';
+    const titles = { math: 'قالب الرياضيات', science: 'قالب العلوم', arabic: 'قالب اللغة العربية' };
+    const titleObject = page().objects.find((item) => item.templateTitle);
+    if (titleObject) titleObject.text = titles[selected];
+    else {
+      page().objects.push({
+        id: 'template-' + Date.now(),
+        type: 'text',
+        text: titles[selected],
+        x: 16, y: 14, w: Math.max(130, getSize().width - 32), h: 44,
+        size: 22, color: '#57746f', templateTitle: true
+      });
+    }
+    $('backgroundType').value = page().background;
+    persist(); draw();
+    notify('تم تطبيق القالب');
+  }
+
+  async function startRecording() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !canvas.captureStream || !window.MediaRecorder) {
+      notify('تسجيل الشرح غير مدعوم على هذا الجهاز');
+      return;
+    }
+    try {
+      const microphone = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      const screen = canvas.captureStream(15);
+      recordingStream = new MediaStream([...screen.getVideoTracks(), ...microphone.getAudioTracks()]);
+      const mimeTypes = ['video/webm;codecs=vp8,opus', 'video/webm'];
+      const mimeType = mimeTypes.find((type) => MediaRecorder.isTypeSupported(type));
+      mediaRecorder = new MediaRecorder(recordingStream, mimeType ? { mimeType } : undefined);
+      recordingChunks = [];
+      mediaRecorder.ondataavailable = (event) => { if (event.data && event.data.size) recordingChunks.push(event.data); };
+      mediaRecorder.onstop = async () => {
+        const blob = new Blob(recordingChunks, { type: mediaRecorder.mimeType || 'video/webm' });
+        try { await saveRecordingBlob(blob); } catch (error) { console.warn('Recording local storage failed', error); }
+        downloadBlob(blob, 'شرح-سبورتي-' + new Date().toISOString().replace(/[:.]/g, '-') + '.webm');
+        if (recordingStream) recordingStream.getTracks().forEach((track) => track.stop());
+        recordingStream = null;
+        mediaRecorder = null;
+        recordingChunks = [];
+        $('recordBtn').disabled = false;
+        $('stopRecordBtn').disabled = true;
+        $('recordStatus').textContent = 'تم الحفظ';
+        notify('تم حفظ تسجيل الشرح بالصوت والكتابة');
+      };
+      mediaRecorder.start(1000);
+      recordingStartedAt = Date.now();
+      $('recordBtn').disabled = true;
+      $('stopRecordBtn').disabled = false;
+      $('recordStatus').textContent = 'جارٍ التسجيل';
+      notify('بدأ تسجيل الشرح');
+    } catch (error) {
+      console.error(error);
+      if (recordingStream) recordingStream.getTracks().forEach((track) => track.stop());
+      recordingStream = null;
+      notify('لم يتم منح إذن الميكروفون أو تعذّر تشغيله');
+    }
+  }
+
+  function stopRecording() {
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+  }
+
+  function togglePresentation() {
+    const shell = document.querySelector('.app-shell');
+    if (!shell) return;
+    const entering = !shell.classList.contains('presentation');
+    shell.classList.toggle('presentation', entering);
+    if (entering && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    } else if (!entering && document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+    setTimeout(resizeCanvas, 80);
+  }
+
+
+  $('copyBtn').addEventListener('click', copySelectedObject);
+  $('pasteBtn').addEventListener('click', pasteCopiedObject);
+  $('zoomOutBtn').addEventListener('click', () => setZoom(view.scale / 1.2));
+  $('zoomInBtn').addEventListener('click', () => setZoom(view.scale * 1.2));
+  $('resetViewBtn').addEventListener('click', resetView);
+  $('importPdfBtn').addEventListener('click', () => $('pdfInput').click());
+  $('pdfInput').addEventListener('change', (event) => {
+    const file = event.target.files && event.target.files[0];
+    importPdfFile(file);
+    event.target.value = '';
+  });
+  $('exportImageBtn').addEventListener('click', exportCurrentImage);
+  $('exportPdfBtn').addEventListener('click', exportDocumentPdf);
+  $('applyTemplateBtn').addEventListener('click', applyTemplate);
+  $('recordBtn').addEventListener('click', startRecording);
+  $('stopRecordBtn').addEventListener('click', stopRecording);
+
+  document.addEventListener('keydown', (event) => {
+    const tag = event.target && event.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.target?.isContentEditable) return;
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
+      event.preventDefault(); copySelectedObject();
+    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') {
+      event.preventDefault(); pasteCopiedObject();
+    } else if (event.key === 'Escape') {
+      const shell = document.querySelector('.app-shell');
+      if (shell?.classList.contains('presentation')) {
+        shell.classList.remove('presentation');
+        if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+        setTimeout(resizeCanvas, 80);
+      }
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') persist();
+  });
+  window.addEventListener('beforeunload', persist);
+
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    navigator.serviceWorker.register('./sw.js').catch((error) => console.warn('Offline cache registration failed', error));
+  }
+
   document.querySelectorAll('.tool-button').forEach((button) => {
     button.addEventListener('click', () => selectTool(button.dataset.tool));
   });
@@ -578,11 +1057,13 @@
   $('undoBtn').addEventListener('click', undo);
   $('redoBtn').addEventListener('click', redo);
   $('saveBtn').addEventListener('click', () => { persist(); notify('تم حفظ السبورة على هذا الجهاز'); });
-  $('fullscreenBtn').addEventListener('click', async () => {
-    try {
-      if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
-      else await document.exitFullscreen();
-    } catch (_) { notify('ملء الشاشة غير متاح على هذا الجهاز'); }
+  $('fullscreenBtn').addEventListener('click', togglePresentation);
+  document.addEventListener('fullscreenchange', () => {
+    const shell = document.querySelector('.app-shell');
+    if (shell && !document.fullscreenElement && shell.classList.contains('presentation')) {
+      shell.classList.remove('presentation');
+      setTimeout(resizeCanvas, 80);
+    }
   });
   $('prevPage').addEventListener('click', () => switchPage(pageIndex - 1));
   $('nextPage').addEventListener('click', () => switchPage(pageIndex + 1));
@@ -612,8 +1093,11 @@
 
   window.addEventListener('resize', resizeCanvas);
   if ('ResizeObserver' in window) new ResizeObserver(resizeCanvas).observe(canvas.parentElement);
-  resizeCanvas();
-  updatePageLabel();
-  $('backgroundType').value = page().background;
-  persist();
+  (async () => {
+    await restoreIndexedDocument();
+    resizeCanvas();
+    updatePageLabel();
+    $('backgroundType').value = page().background;
+    persist();
+  })();
 })();

@@ -29,8 +29,26 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Bundle offline PDF tools
+        run: npm run build:tools
+
       - name: Generate Android project
         run: npx cap add android
+
+      - name: Add microphone permissions
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android/app/src/main/AndroidManifest.xml")
+          text = path.read_text()
+          marker = '    <application'
+          permissions = '''    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+          '''
+          if "android.permission.RECORD_AUDIO" not in text:
+              text = text.replace(marker, permissions + marker, 1)
+          path.write_text(text)
+          PY
 
       - name: Sync Capacitor
         run: npx cap sync android
@@ -52,11 +70,11 @@ jobs:
       - name: Publish APK release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: stage-1
-          name: سبّورتي الجميلة - المرحلة الأولى
+          tag_name: stage-2
+          name: سبّورتي الجميلة - المرحلة الثانية
           body: |
-            نسخة Android للمرحلة الأولى من سبّورتي الجميلة.
-            تشمل أدوات الكتابة والرسم والأشكال والخلفيات والصفحات المتعددة.
+            نسخة Android للمرحلة الثانية من سبّورتي الجميلة.
+            تضيف التكبير والتحريك والنسخ واللصق واستيراد PDF والتصدير والتسجيل والقوالب والعمل دون اتصال إلى أدوات المرحلة الأولى.
           files: android/app/build/outputs/apk/debug/app-debug.apk
           overwrite_files: true
           make_latest: true

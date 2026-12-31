@@ -1,0 +1,10 @@
+{
+  "name": "سبّورتي الجميلة",
+  "short_name": "سبّورتي",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#edf1ed",
+  "theme_color": "#172b33"
+}

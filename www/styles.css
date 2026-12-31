@@ -106,3 +106,37 @@ button{cursor:pointer;touch-action:manipulation}
 
 #autoShape{width:16px;height:16px;accent-color:#277c72}
 .smart-shape-control{gap:6px}
+
+/* Stage 2 */
+.featurebar{
+  display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:7px;
+  padding:7px 10px;background:#e8eeea;border-bottom:1px solid #d9e2dc;
+}
+.feature-group{display:flex;align-items:center;gap:5px}
+.feature-button,.feature-group select{
+  min-height:30px;border:1px solid #d4ded7;border-radius:9px;background:#fff;
+  color:#29454b;padding:5px 10px;font-size:11px;white-space:nowrap;
+}
+.feature-button:active{transform:scale(.97)}
+.feature-button.strong{background:#e0eeea;border-color:#9bbcb1;color:#195d56}
+.feature-button.record-button{background:#fff0ef;color:#a43131;border-color:#efc4c1}
+.feature-button.danger-button{background:#f7e6e3;color:#9e3730;border-color:#e9c5c0}
+.feature-button:disabled{opacity:.42;cursor:not-allowed}
+.feature-group select{max-width:118px}
+#recordStatus{font-size:10px;color:#657a75;min-width:36px}
+.app-shell.presentation .topbar,
+.app-shell.presentation .toolbar,
+.app-shell.presentation .settingsbar,
+.app-shell.presentation .featurebar,
+.app-shell.presentation .pagebar{display:none}
+.app-shell.presentation .board-area{padding:0}
+.app-shell.presentation .board-frame{border:0;border-radius:0;box-shadow:none}
+@media(max-width:760px){
+  .featurebar{justify-content:flex-start;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .featurebar::-webkit-scrollbar{display:none}
+  .feature-group{flex:0 0 auto}
+  .feature-button,.feature-group select{min-height:32px;padding:5px 9px}
+}
+@media(max-width:400px){
+  .recording-group #recordStatus{display:none}
+}
