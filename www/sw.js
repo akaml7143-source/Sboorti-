@@ -1,8 +1,16 @@
-const CACHE_NAME = 'sboorti-beautiful-v2';
+const CACHE_NAME = 'sboorti-beautiful-v3';
 const APP_FILES = [
   './',
   './index.html',
   './styles.css',
+  './fonts.css',
+  './fonts/naskh.woff2',
+  './fonts/ruqaa.woff2',
+  './fonts/thuluth.woff2',
+  './fonts/diwani.woff2',
+  './fonts/nastaliq.woff2',
+  './fonts/kufi.woff2',
+  './fonts/maghribi.woff2',
   './app.js',
   './pdf-tools.js',
   './pdf.worker.min.mjs',

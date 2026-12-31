@@ -303,14 +303,39 @@
   function drawObject(obj) {
     ctx.save();
     if (obj.type === 'text') {
+      const size = Number(obj.size) || 30;
+      const lines = String(obj.text || '').split('\n');
+      const lineHeight = size * 1.48;
+      const align = obj.align || 'right';
+      const anchorX = align === 'left' ? obj.x : align === 'center' ? obj.x + obj.w / 2 : obj.x + obj.w;
+      const centerX = obj.x + obj.w / 2;
+      const centerY = obj.y + Math.max(size, (obj.h || lineHeight) / 2);
+      ctx.translate(centerX, centerY);
+      ctx.rotate((Number(obj.rotation) || 0) * Math.PI / 180);
+      ctx.translate(-centerX, -centerY);
       ctx.fillStyle = obj.color || '#183b56';
       ctx.globalAlpha = obj.opacity == null ? 1 : obj.opacity;
-      ctx.font = (obj.weight || '500') + ' ' + (obj.size || 30) + 'px Tahoma, Arial, sans-serif';
-      ctx.textAlign = 'right';
+      ctx.font = (obj.weight || 400) + ' ' + size + 'px "' + (obj.fontFamily || 'Amiri') + '", Tahoma, Arial, sans-serif';
+      ctx.textAlign = align;
       ctx.textBaseline = 'top';
       ctx.direction = 'rtl';
-      const lines = String(obj.text || '').split('\n');
-      lines.forEach((line, index) => ctx.fillText(line, obj.x + obj.w, obj.y + index * ((obj.size || 30) * 1.42)));
+      lines.forEach((line, index) => ctx.fillText(line, anchorX, obj.y + index * lineHeight, obj.w));
+      if (obj.traceEnabled) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(.02, Math.min(.8, Number(obj.traceOpacity) || .18));
+        ctx.strokeStyle = obj.traceColor || '#7d9aa0';
+        ctx.lineWidth = Math.max(.8, size * .035);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.setLineDash([.1, Math.max(2, Number(obj.traceSpacing) || 5)]);
+        const blockStep = Math.max(lineHeight, lines.length * lineHeight);
+        const firstTraceY = obj.y + lines.length * lineHeight + Math.max(10, size * .35);
+        const boardBottom = getSize().height;
+        for (let y = firstTraceY; y + lines.length * lineHeight <= boardBottom + blockStep; y += blockStep) {
+          lines.forEach((line, index) => ctx.strokeText(line, anchorX, y + index * lineHeight, obj.w));
+        }
+        ctx.restore();
+      }
     } else if (obj.type === 'sticky') {
       ctx.fillStyle = obj.noteColor || '#fff0ad';
       ctx.shadowColor = '#182c2c22'; ctx.shadowBlur = 12; ctx.shadowOffsetY = 3;
@@ -538,6 +563,7 @@
     } else if (activeTool === 'select') {
       const obj = findObject(point);
       selectedId = obj ? obj.id : null;
+      updateTextControls();
       if (obj) {
         snapshot();
         const b = objectBounds(obj);
@@ -665,29 +691,55 @@
     if (tool === 'laser') notify('مؤشر الليزر جاهز');
   }
 
-  function addText(text, color, size) {
+  function addText(text, options = {}) {
     if (!text.trim()) return;
     snapshot();
+    const size = Number(options.size) || 32;
     const lines = text.split('\n');
-    const maxChars = Math.max(8, ...lines.map((line) => line.length));
-    const width = Math.min(getSize().width - 30, Math.max(130, maxChars * size * .75));
+    const width = Math.max(130, getSize().width - 32);
+    const lineHeight = size * 1.48;
+    const traced = !!options.traceEnabled;
     const obj = {
       id: 'obj-' + Date.now() + '-' + Math.random(),
-      type: 'text', text, x: Math.max(10, (getSize().width - width) / 2), y: Math.max(18, getSize().height / 2 - size),
-      w: width, h: Math.max(size * 1.5, lines.length * size * 1.45), size, color
+      type: 'text', text, x: 16, y: traced ? 22 : Math.max(18, getSize().height / 2 - size),
+      w: width, h: Math.max(size * 1.5, lines.length * lineHeight), size,
+      color: options.color || '#183b56',
+      weight: Number(options.weight) || 400,
+      fontFamily: options.fontFamily || 'Amiri',
+      align: options.align || 'right',
+      opacity: 1, rotation: 0,
+      traceEnabled: traced,
+      traceSpacing: Number(options.traceSpacing) || 5,
+      traceColor: options.traceColor || '#7d9aa0',
+      traceOpacity: (Number(options.traceOpacity) || 18) / 100
     };
     page().objects.push(obj);
     selectedId = obj.id;
     activeTool = 'select';
     document.querySelectorAll('.tool-button').forEach((button) => button.classList.toggle('active', button.dataset.tool === 'select'));
+    updateTextControls();
     persist(); draw();
+  }
+
+  function resetTextDialogOptions() {
+    $('textFont').value = 'Amiri';
+    $('textSize').value = '32';
+    $('textColor').value = '#183b56';
+    $('textWeight').value = '400';
+    $('textAlign').value = 'right';
+    $('traceEnabled').checked = false;
+    $('traceSpacing').value = '5';
+    $('traceColor').value = '#7d9aa0';
+    $('traceOpacity').value = '18';
   }
 
   function openTextDialog(isSticky) {
     $('dialogTitle').textContent = isSticky ? 'كتابة ملاحظة لاصقة' : 'إضافة نص إلى السبورة';
     $('textInput').value = '';
-    $('textInput').placeholder = isSticky ? 'اكتب ملاحظتك هنا...' : 'اكتب النص هنا...';
+    $('textInput').placeholder = isSticky ? 'اكتب ملاحظتك هنا...' : 'اكتب النص العربي هنا...';
+    $('textStyleOptions').hidden = !!isSticky;
     $('textDialog').dataset.sticky = isSticky ? 'yes' : 'no';
+    if (!isSticky) resetTextDialogOptions();
     $('textDialog').showModal();
     setTimeout(() => $('textInput').focus(), 80);
   }
@@ -697,9 +749,61 @@
     $('dialogTitle').textContent = 'كتابة ملاحظة لاصقة';
     $('textInput').value = '';
     $('textInput').placeholder = 'اكتب ملاحظتك هنا...';
+    $('textStyleOptions').hidden = true;
     $('textDialog').showModal();
     setTimeout(() => $('textInput').focus(), 80);
   }
+
+  function updateTextControls() {
+    const bar = $('textControlbar');
+    const obj = page().objects.find((item) => item.id === selectedId && item.type === 'text');
+    bar.hidden = !obj;
+    if (!obj) return;
+    $('selectedTextSize').value = String(obj.size || 32);
+    $('selectedTextWeight').value = String(obj.weight || 400);
+    $('selectedTextColor').value = obj.color || '#183b56';
+    $('selectedTextRotation').value = String(obj.rotation || 0);
+    $('selectedRotationValue').textContent = arabicNumber(Math.round(obj.rotation || 0)) + '°';
+    $('selectedTextOpacity').value = String(Math.round((obj.opacity == null ? 1 : obj.opacity) * 100));
+    $('selectedTextAlign').value = obj.align || 'right';
+    $('selectedTraceEnabled').checked = !!obj.traceEnabled;
+    $('selectedTraceSpacing').value = String(obj.traceSpacing || 5);
+    $('selectedTraceColor').value = obj.traceColor || '#7d9aa0';
+    $('selectedTraceOpacity').value = String(Math.round((obj.traceOpacity == null ? .18 : obj.traceOpacity) * 100));
+  }
+
+  let textControlEditActive = false;
+  function bindTextControl(id, applyValue) {
+    const control = $(id);
+    const apply = () => {
+      const obj = page().objects.find((item) => item.id === selectedId && item.type === 'text');
+      if (!obj) return;
+      if (!textControlEditActive) {
+        snapshot();
+        textControlEditActive = true;
+      }
+      applyValue(obj, control);
+      $('selectedRotationValue').textContent = arabicNumber(Math.round(Number(obj.rotation) || 0)) + '°';
+      persist();
+      draw();
+    };
+    control.addEventListener('input', apply);
+    control.addEventListener('change', () => {
+      apply();
+      textControlEditActive = false;
+    });
+  }
+
+  bindTextControl('selectedTextSize', (obj, el) => { obj.size = Number(el.value); obj.h = Math.max(obj.h || 0, obj.size * 1.5); });
+  bindTextControl('selectedTextWeight', (obj, el) => { obj.weight = Number(el.value); });
+  bindTextControl('selectedTextColor', (obj, el) => { obj.color = el.value; });
+  bindTextControl('selectedTextRotation', (obj, el) => { obj.rotation = Number(el.value); });
+  bindTextControl('selectedTextOpacity', (obj, el) => { obj.opacity = Number(el.value) / 100; });
+  bindTextControl('selectedTextAlign', (obj, el) => { obj.align = el.value; });
+  bindTextControl('selectedTraceEnabled', (obj, el) => { obj.traceEnabled = el.checked; });
+  bindTextControl('selectedTraceSpacing', (obj, el) => { obj.traceSpacing = Number(el.value); });
+  bindTextControl('selectedTraceColor', (obj, el) => { obj.traceColor = el.value; });
+  bindTextControl('selectedTraceOpacity', (obj, el) => { obj.traceOpacity = Number(el.value) / 100; });
 
   function insertImage(file) {
     if (!file || !file.type.startsWith('image/')) return;
@@ -729,6 +833,8 @@
     pageIndex = Math.max(0, Math.min(pages.length - 1, index));
     selectedId = null; currentStroke = null; previewShape = null; dragState = null;
     history = []; redoHistory = [];
+    textControlEditActive = false;
+    updateTextControls();
     $('backgroundType').value = page().background;
     updatePageLabel(); persist(); draw();
   }
@@ -737,14 +843,14 @@
     if (!history.length) { notify('لا توجد خطوة للتراجع'); return; }
     redoHistory.push(clone(page()));
     pages[pageIndex] = history.pop();
-    selectedId = null; persist(); draw();
+    selectedId = null; textControlEditActive = false; updateTextControls(); persist(); draw();
   }
 
   function redo() {
     if (!redoHistory.length) { notify('لا توجد خطوة للإعادة'); return; }
     history.push(clone(page()));
     pages[pageIndex] = redoHistory.pop();
-    selectedId = null; persist(); draw();
+    selectedId = null; textControlEditActive = false; updateTextControls(); persist(); draw();
   }
 
 
@@ -764,6 +870,7 @@
     pasted.y = (pasted.y || 20) + 24;
     page().objects.push(pasted);
     selectedId = pasted.id;
+    updateTextControls();
     persist(); draw();
     notify('تم لصق العنصر');
   }
@@ -1036,8 +1143,16 @@
       if (isSticky) {
         snapshot();
         const obj = { id: 'note-' + Date.now(), type: 'sticky', text, x: Math.max(10, (getSize().width - 210) / 2), y: Math.max(10, (getSize().height - 150) / 2), w: 210, h: 150, noteColor: '#fff0ad' };
-        page().objects.push(obj); selectedId = obj.id; persist(); draw();
-      } else addText(text, $('textColor').value, Number($('textSize').value));
+        page().objects.push(obj); selectedId = obj.id; updateTextControls(); persist(); draw();
+      } else {
+        addText(text, {
+          fontFamily: $('textFont').value, size: Number($('textSize').value),
+          color: $('textColor').value, weight: Number($('textWeight').value),
+          align: $('textAlign').value, traceEnabled: $('traceEnabled').checked,
+          traceSpacing: Number($('traceSpacing').value), traceColor: $('traceColor').value,
+          traceOpacity: Number($('traceOpacity').value)
+        });
+      }
     }
     $('textDialog').close();
   });

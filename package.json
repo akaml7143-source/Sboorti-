@@ -12,7 +12,14 @@
     "@capacitor/android": "9.2.1",
     "@capacitor/core": "9.2.1",
     "pdfjs-dist": "6.5.438",
-    "jspdf": "4.2.1"
+    "jspdf": "4.2.1",
+    "@fontsource/amiri": "5.3.1",
+    "@fontsource/aref-ruqaa-ink": "5.3.0",
+    "@fontsource/katibeh": "5.3.0",
+    "@fontsource-variable/lemonada": "5.3.0",
+    "@fontsource/noto-nastaliq-urdu": "5.3.1",
+    "@fontsource-variable/reem-kufi": "5.3.1",
+    "@fontsource/alkalami": "5.3.0"
   },
   "devDependencies": {
     "@capacitor/cli": "9.2.1",

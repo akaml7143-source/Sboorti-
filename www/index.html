@@ -7,6 +7,7 @@
   <meta name="description" content="سبّورتي الجميلة - سبورة ذكية للكتابة والرسم والتعليم">
   <title>سبّورتي الجميلة</title>
   <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="fonts.css">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -111,6 +112,19 @@
       </div>
     </section>
 
+    <section id="textControlbar" class="text-controlbar" aria-label="أدوات تنسيق النص المحدد" hidden>
+      <label>الحجم <input id="selectedTextSize" type="range" min="14" max="120" value="32"></label>
+      <label>السماكة <select id="selectedTextWeight"><option value="300">رفيع</option><option value="400" selected>متوسط</option><option value="700">عريض</option></select></label>
+      <label>اللون <input id="selectedTextColor" type="color" value="#183b56"></label>
+      <label>التدوير <input id="selectedTextRotation" type="range" min="-180" max="180" value="0"><output id="selectedRotationValue">٠°</output></label>
+      <label>الشفافية <input id="selectedTextOpacity" type="range" min="10" max="100" value="100"></label>
+      <label>المحاذاة <select id="selectedTextAlign"><option value="right">يمين</option><option value="center">وسط</option><option value="left">يسار</option></select></label>
+      <label class="trace-toggle"><input id="selectedTraceEnabled" type="checkbox"> نقاط تدريب</label>
+      <label>كثافة النقاط <input id="selectedTraceSpacing" type="range" min="2" max="14" value="5"></label>
+      <label>لون النقاط <input id="selectedTraceColor" type="color" value="#7d9aa0"></label>
+      <label>وضوح النقاط <input id="selectedTraceOpacity" type="range" min="4" max="45" value="18"></label>
+    </section>
+
     <main class="board-area">
       <div class="board-frame">
         <canvas id="board" aria-label="مساحة الكتابة والرسم"></canvas>
@@ -143,10 +157,30 @@
         <strong id="dialogTitle">إضافة نص إلى السبورة</strong>
         <button class="close-modal" value="cancel" aria-label="إغلاق">×</button>
       </div>
-      <textarea id="textInput" rows="4" placeholder="اكتب النص هنا..." required></textarea>
-      <div class="modal-options">
-        <label>حجم النص <input id="textSize" type="range" min="14" max="84" value="32"></label>
-        <label>لون النص <input id="textColor" type="color" value="#183b56"></label>
+      <textarea id="textInput" rows="4" placeholder="اكتب النص العربي هنا..." required></textarea>
+      <div id="textStyleOptions" class="text-style-options">
+        <label>نوع الخط
+          <select id="textFont">
+            <option value="Amiri">خط النسخ</option>
+            <option value="Aref Ruqaa">خط الرقعة</option>
+            <option value="Katibeh">خط الثلث (زخرفي قريب)</option>
+            <option value="Lemonada">الخط الديواني (أسلوب قريب)</option>
+            <option value="Noto Nastaliq Urdu">الفارسي - النستعليق</option>
+            <option value="Reem Kufi">الخط الكوفي</option>
+            <option value="Alkalami">المغربي (أسلوب مغاربي قريب)</option>
+          </select>
+        </label>
+        <label>حجم الخط <input id="textSize" type="range" min="14" max="120" value="32"></label>
+        <label>لون الخط <input id="textColor" type="color" value="#183b56"></label>
+        <label>السماكة <select id="textWeight"><option value="300">رفيع</option><option value="400" selected>متوسط</option><option value="700">عريض</option></select></label>
+        <label>المحاذاة <select id="textAlign"><option value="right">يمين</option><option value="center">وسط</option><option value="left">يسار</option></select></label>
+        <div class="trace-settings">
+          <label class="trace-toggle"><input id="traceEnabled" type="checkbox"> إضافة أسطر تدريب منقطة أسفل النص</label>
+          <label>كثافة النقاط <input id="traceSpacing" type="range" min="2" max="14" value="5"></label>
+          <label>لون النقاط <input id="traceColor" type="color" value="#7d9aa0"></label>
+          <label>وضوح النقاط <input id="traceOpacity" type="range" min="4" max="45" value="18"></label>
+        </div>
+        <p class="trace-help">يبقى النص الأصلي كما هو، وتظهر نماذج منقطة تحته كسطور متتابعة حتى أسفل الصفحة للتتبع بالقلم أو الإصبع.</p>
       </div>
       <div class="modal-actions">
         <button class="secondary-button" value="cancel">إلغاء</button>
