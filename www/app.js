@@ -21,6 +21,7 @@
   let redoHistory = [];
   let toastTimer = null;
   let laserTimer = null;
+  const imageCache = new Map();
 
   try {
     const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
@@ -190,9 +191,13 @@
         ctx.strokeRect(x, y, w, h);
       }
     } else if (obj.type === 'image') {
-      const image = new Image();
-      image.onload = () => { if (obj._visible !== false) draw(); };
-      image.src = obj.src;
+      let image = imageCache.get(obj.id);
+      if (!image) {
+        image = new Image();
+        imageCache.set(obj.id, image);
+        image.onload = () => draw();
+        image.src = obj.src;
+      }
       try { if (image.complete && image.naturalWidth) ctx.drawImage(image, obj.x, obj.y, obj.w, obj.h); } catch (_) {}
     }
     ctx.restore();
